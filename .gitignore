@@ -1,0 +1,27 @@
+# Build output
+/target/
+
+# Local cargo settings (per machine)
+/.cargo/
+
+# World saves and server data
+/data/
+/.data/
+*.cav
+
+# Logs
+*.log
+
+# Editors and OS
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*~
+
+# Secrets
+.env
+.env.*
+*.pem
+*.key

@@ -1,0 +1,29 @@
+[package]
+name = "cavaria-server"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+description = "Dedicated server for Cavaria: one shared mountain for several players."
+license = "MIT"
+
+[dependencies]
+# The game crate without its window, renderer and sound: the simulation, saves and protocol.
+cavaria = { path = "../Cavaria", default-features = false }
+ctrlc = "3.4"
+glam = "0.34"
+
+# Small and quick to start on a small box: one codegen unit with full LTO, no unwinding tables
+# (a panic stops the process, which the service restarts), no symbols.
+[profile.release]
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[lints.rust]
+unsafe_code = "forbid"
+unused_qualifications = "warn"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "warn", priority = -1 }

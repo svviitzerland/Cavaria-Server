@@ -1,0 +1,44 @@
+# Format, lints and tests on every push and pull request, built against the game's dev branch.
+name: CI
+
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+    branches: [dev, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      # The server builds the game crate from a sibling folder, as on a developer's machine.
+      - uses: actions/checkout@v4
+        with:
+          path: Cavaria-Server
+      - uses: actions/checkout@v4
+        with:
+          repository: svviitzerland/Cavaria
+          ref: dev
+          path: Cavaria
+      - uses: dtolnay/rust-toolchain@1.97.1
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: Cavaria-Server
+      - working-directory: Cavaria-Server
+        run: |
+          cargo fmt --all --check
+          cargo clippy --all-targets --release -- -D warnings
+          cargo test --release

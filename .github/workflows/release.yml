@@ -1,0 +1,125 @@
+# Builds the server for a game release and publishes it under the same version tag, so a server
+# and a game with the same version always speak the same protocol.
+#
+# Run it from the Actions tab with the game's tag, for example v0.1.0-alpha.1.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Game release tag to build against, for example v0.1.0-alpha.1"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
+      prerelease: ${{ steps.v.outputs.prerelease }}
+    steps:
+      - id: v
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta)\.[0-9]+)?$ ]]; then
+            echo "::error::Tag must look like v0.1.0, v0.1.0-alpha.1 or v0.1.0-beta.2"
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          if [[ "$TAG" == *-* ]]; then echo "prerelease=true" >> "$GITHUB_OUTPUT"; else echo "prerelease=false" >> "$GITHUB_OUTPUT"; fi
+      - name: The game release exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: gh release view "$TAG" -R svviitzerland/Cavaria > /dev/null
+
+  build:
+    needs: check
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            asset: cavaria-server-linux-x86_64.tar.gz
+          - os: ubuntu-22.04-arm
+            asset: cavaria-server-linux-arm64.tar.gz
+          - os: windows-latest
+            asset: cavaria-server-windows-x86_64.zip
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: Cavaria-Server
+      - uses: actions/checkout@v4
+        with:
+          repository: svviitzerland/Cavaria
+          ref: ${{ needs.check.outputs.tag }}
+          path: Cavaria
+      - uses: dtolnay/rust-toolchain@1.97.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: Cavaria-Server
+      - name: Build
+        working-directory: Cavaria-Server
+        env:
+          CAVARIA_VERSION: ${{ needs.check.outputs.tag }}
+        shell: bash
+        run: cargo build --release
+      - name: Package
+        shell: bash
+        env:
+          ASSET: ${{ matrix.asset }}
+        run: |
+          mkdir -p out/cavaria-server
+          cp Cavaria-Server/README.md out/cavaria-server/
+          if [[ "$ASSET" == *.zip ]]; then
+            cp Cavaria-Server/target/release/cavaria-server.exe out/cavaria-server/
+            (cd out && 7z a -tzip "../$ASSET" cavaria-server > /dev/null)
+          else
+            cp Cavaria-Server/target/release/cavaria-server out/cavaria-server/
+            tar -C out -czf "$ASSET" cavaria-server
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}
+          if-no-files-found: error
+
+  publish:
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # every tag and commit, for the notes
+      - name: Release notes
+        run: python3 scripts/release-notes.py "${{ needs.check.outputs.tag }}" | tee notes.md
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      # install.sh checks downloads against this list.
+      - name: Checksums
+        run: cd dist && sha256sum -- * > SHA256SUMS && cat SHA256SUMS
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.check.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: Cavaria Server ${{ needs.check.outputs.tag }}
+          prerelease: ${{ needs.check.outputs.prerelease == 'true' }}
+          body_path: notes.md
+          files: dist/*

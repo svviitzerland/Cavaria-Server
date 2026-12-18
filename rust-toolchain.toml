@@ -1,0 +1,4 @@
+# The Rust release CI and local builds use, so new lints arrive on purpose, not by surprise.
+[toolchain]
+channel = "1.97.1"
+components = ["rustfmt", "clippy"]
