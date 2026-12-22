@@ -106,6 +106,12 @@ fn a_silent_client_is_dropped_and_its_name_freed() {
     s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     let f = net::read_frame(&mut BufReader::new(&s), net::MAX_DOWN, true).unwrap();
     assert!(matches!(net::decode::<Down>(&f).unwrap(), Down::Welcome { .. }));
+    // Counted in first: on a busy machine the welcome can be here before the count is.
+    let start = Instant::now();
+    while srv.stats.players.load(Ordering::Relaxed) == 0 {
+        assert!(start.elapsed() < Duration::from_secs(3), "the silent client never joined");
+        std::thread::yield_now();
+    }
     let start = Instant::now();
     while srv.stats.players.load(Ordering::Relaxed) > 0 {
         assert!(start.elapsed() < Duration::from_secs(3), "the silent client was dropped");
