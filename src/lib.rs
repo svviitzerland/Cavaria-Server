@@ -300,9 +300,8 @@ pub fn start(cfg: Config) -> io::Result<Handle> {
     let stats = Arc::new(Stats::default());
     let (tx, rx) = channel();
     let shown = Arc::new(Mutex::new(ServerStatus::default()));
-    accept_loop(listener, tx.clone(), flag.clone(), shown.clone(), cfg.clone());
     let mut s = Server {
-        cfg,
+        cfg: cfg.clone(),
         path,
         game,
         addr,
@@ -313,11 +312,14 @@ pub fn start(cfg: Config) -> io::Result<Handle> {
         stats: stats.clone(),
         saved: Instant::now(),
         changed: false,
-        status: shown,
+        status: shown.clone(),
         shadow: HashMap::new(),
         tx: tx.clone(),
         minute: (Instant::now(), 0),
     };
+    // Whoever asks first gets a true answer.
+    s.update_status();
+    accept_loop(listener, tx.clone(), flag.clone(), shown, cfg);
     let stop = flag.clone();
     let thread =
         std::thread::Builder::new().name("cavaria-server".into()).spawn(move || s.run(&stop, &rx))?;
@@ -394,7 +396,6 @@ struct Server {
 impl Server {
     fn run(&mut self, stop: &AtomicBool, rx: &Receiver<Ev>) {
         self.game.world.dirty = Some(HashSet::new());
-        self.update_status();
         let mut next = Instant::now();
         while !stop.load(Ordering::SeqCst) {
             if !self.peers.iter().any(Peer::live) {
@@ -681,6 +682,8 @@ impl Server {
         self.peers[i].regions = hot.into_iter().filter(|k| wants(*k, at)).collect();
         let save = self.game.view_as(guest, save::encode);
         let resumed = resume.is_some();
+        // Counted before they hear that they are in.
+        self.update_status();
         self.peers[i].send(&Down::Welcome { peer: id, save, token, resumed }, &self.stats);
         if !resumed {
             let who = match guest {
@@ -706,7 +709,6 @@ impl Server {
         }
         self.changed = true;
         self.seats_changed();
-        self.update_status();
     }
 
     /// Starts the reader and writer threads of a player's connection.
