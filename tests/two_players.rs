@@ -148,7 +148,7 @@ fn two_players_share_one_world() {
     b.net.command(Cmd::Travel(100_000, 5));
     b.net.command(Cmd::Swap(9999, 0));
     b.net.command(Cmd::Mark(cavaria::sim::game::MarkKind::Clear, (i32::MIN, 0), (i32::MAX, 799)));
-    b.net.command(Cmd::Finish(true));
+    b.net.command(Cmd::Temper(60_000));
     play(&mut [&mut a, &mut b], 20, |_, _| Input::default());
     assert!(b.pos().distance(before) < 1.0, "no teleporting");
 
@@ -320,4 +320,131 @@ fn hello(addr: SocketAddr, name: &str, token: u64) -> Option<Refusal> {
         Down::Refused(r) => Some(r),
         _ => None,
     }
+}
+
+/// A server on a world that `make` prepared.
+fn server_with(name: &str, make: impl FnOnce(&mut Game)) -> (Handle, PathBuf) {
+    let data = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data);
+    std::fs::create_dir_all(&data).unwrap();
+    let mut g = Game::new(7);
+    make(&mut g);
+    std::fs::write(data.join("shared.cav"), save::encode(&g)).unwrap();
+    let cfg = Config {
+        bind: SocketAddr::from(([127, 0, 0, 1], 0)),
+        world: "shared".into(),
+        seed: 7,
+        data: data.clone(),
+        log: false,
+        ..Config::default()
+    };
+    (start(cfg).expect("server starts"), data)
+}
+
+#[test]
+fn guests_go_as_deep_as_anyone() {
+    let deep = 6_000;
+    let (srv, data) = server_with("deep", |g| {
+        let x = 40;
+        g.world.ensure(cavaria::sim::world::region_of(x, deep));
+        for y in deep - 8..=deep + 3 {
+            for xx in x - 16..=x + 16 {
+                g.world.put(xx, y, if y > deep { tile::DIRT } else { tile::AIR });
+                g.world.set_liquid(xx, y, 0, false);
+            }
+        }
+        g.world.put(x, deep, tile::WAYSTONE);
+        g.player.body.pos = vec2(40.5, 6_001.0);
+        g.keep_world();
+        let (hx, hy) = g.home_spot();
+        g.player.body.pos = vec2(hx as f32 + 0.5, hy as f32 + 1.0);
+        g.next_tide = 9_999;
+    });
+    let mut a = Player::join(srv.addr, "Ada");
+    let mut b = Player::join(srv.addr, "Bo");
+    play(&mut [&mut a, &mut b], 200, |_, _| Input::default());
+    // Bo is a guest. They travel to the waystone far below, while Ada stays at home.
+    b.net.command(Cmd::Travel(40, deep));
+    play(&mut [&mut a, &mut b], 60, |_, _| Input::default());
+    assert!(b.pos().y > 5_990.0, "Bo is at {}", b.pos());
+    assert!(a.pos().y < 200.0);
+    a.net.command(Cmd::Travel(40, deep));
+    play(&mut [&mut a, &mut b], 60, |_, _| Input::default());
+    // Both walk there exactly as they would at home, and see each other do it.
+    let from = b.pos();
+    let at = a.net.bytes_in.load(std::sync::atomic::Ordering::Relaxed);
+    play(&mut [&mut a, &mut b], 300, |i, g| Input {
+        x: if (g.tick / 60 + i as u64).is_multiple_of(2) { 1.0 } else { -1.0 },
+        ..Default::default()
+    });
+    let kbs = (a.net.bytes_in.load(std::sync::atomic::Ordering::Relaxed) - at) as f64 / 5.0 / 1e3;
+    println!("one player receives {kbs:.1} KB/s at row {deep}");
+    assert!(kbs < 8.0, "{kbs:.1} KB/s");
+    play(&mut [&mut a, &mut b], 40, |_, _| Input::default());
+    let seen = a.sees(b.me()).expect("Ada sees Bo");
+    assert!(seen.distance(b.pos()) < 0.5, "Ada sees Bo at {seen}, Bo is at {} from {from}", b.pos());
+    // Bo digs, and the hole is in both copies of the world.
+    let ((x, y), aim) = diggable(&b.game).expect("something to dig");
+    let start = Instant::now();
+    while b.game.world.get(x, y) != tile::AIR || a.game.world.get(x, y) != tile::AIR {
+        assert!(start.elapsed() < Duration::from_secs(30), "the tile at {x},{y} never broke");
+        play(&mut [&mut a, &mut b], 20, |i, _| {
+            if i == 1 {
+                Input { main: true, main_hit: true, aim, ..Default::default() }
+            } else {
+                Input::default()
+            }
+        });
+    }
+    a.net.leave();
+    b.net.leave();
+    srv.stop();
+    let mut g = save::load(&data.join("shared.cav")).expect("the server saved on stopping");
+    g.world.ensure(cavaria::sim::world::region_of(x, y));
+    assert_eq!(g.world.get(x, y), tile::AIR, "and it is still there in the save");
+    let _ = std::fs::remove_dir_all(&data);
+}
+
+#[test]
+fn losing_everyone_on_a_server_does_not_end_it() {
+    // Nobody but the two players, and a pool of lava where they arrive.
+    let (srv, data) = server_with("wipe", |g| {
+        g.kin.clear();
+        let (hx, hy) = g.home_spot();
+        for x in hx - 12..=hx + 12 {
+            for y in hy - 3..=hy + 1 {
+                let edge = (x - hx).abs() == 12 || y == hy + 1;
+                g.world.put(x, y, if edge { tile::STILLSTONE } else { tile::AIR });
+                g.world.set_liquid(x, y, if edge { 0 } else { 100 }, !edge);
+            }
+        }
+        g.stores.add(cavaria::sim::db::item::COPPER_BAR, 33);
+    });
+    let mut a = Player::join(srv.addr, "Ada");
+    let mut b = Player::join(srv.addr, "Bo");
+    let (ida, idb) = (a.me(), b.me());
+    let start = Instant::now();
+    let steers = |p: &Player| p.game.ext.me.as_ref().map(|m| m.id);
+    let mut quiet = 0;
+    loop {
+        play(&mut [&mut a, &mut b], 20, |_, _| Input::default());
+        quiet += usize::from(steers(&a).is_none() && steers(&b).is_none());
+        let new = |p: &Player, old: u32| steers(p).is_some_and(|i| i != old);
+        if quiet > 0 && new(&a, ida) && new(&b, idb) {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(90), "{:?} {:?}, {quiet}", steers(&a), steers(&b));
+    }
+    assert!(quiet >= 30, "a quiet while before the wanderers come: {quiet}");
+    assert_ne!(steers(&a), steers(&b));
+    assert!(!a.game.ended && a.net.closed.is_none() && b.net.closed.is_none());
+    assert_eq!(a.game.stores.get(cavaria::sim::db::item::COPPER_BAR), 33, "the Stores wait");
+    // Someone new can still join.
+    let mut c = Player::join(srv.addr, "Cy");
+    assert!(steers(&c).is_some());
+    a.net.leave();
+    b.net.leave();
+    c.net.leave();
+    srv.stop();
+    let _ = std::fs::remove_dir_all(&data);
 }

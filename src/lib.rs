@@ -17,7 +17,7 @@ use cavaria::sim::game::{Cmd, Fx, Game};
 use cavaria::sim::guests::{Seat, Who};
 use cavaria::sim::player::Input;
 use cavaria::sim::save;
-use cavaria::sim::world::{CHUNK, Chunk, R};
+use cavaria::sim::world::{CHUNK, Chunk, Rk, holds, region_of, wants};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::{BuildHasher, Hasher};
 use std::io::{self, BufReader, BufWriter, Write};
@@ -228,7 +228,7 @@ struct Peer {
     sel: u8,
     cmds: VecDeque<Cmd>,
     /// Regions this player has been sent.
-    regions: HashSet<i32>,
+    regions: HashSet<Rk>,
     /// What this player was last sent.
     sent: Sent,
     /// Chunks they missed while busy, sent whole once they catch up.
@@ -639,15 +639,8 @@ impl Server {
             self.drop_leavers();
         }
         if resume.is_none() {
-            let refusal = if self.peers.len() >= self.cfg.max_players {
-                Some(Refusal::Full)
-            } else if self.game.ended {
-                Some(Refusal::Ended)
-            } else {
-                None
-            };
-            if let Some(r) = refusal {
-                refuse(&self.cfg, &name, &stream, r);
+            if self.peers.len() >= self.cfg.max_players {
+                refuse(&self.cfg, &name, &stream, Refusal::Full);
                 return;
             }
         }
@@ -676,13 +669,18 @@ impl Server {
         p.inputs.clear();
         p.held = Input::default();
         p.sent = Sent::default();
-        p.regions = self.game.world.known_regions().into_iter().collect();
+        p.regions.clear();
         p.owed.clear();
         p.fx.clear();
         p.seats.clear();
         p.link = Some(link);
         let (id, token) = (p.id, p.token);
         let guest = self.game.guest_index(id);
+        // The save has all the ground. Only what is around them is kept up to date from here on;
+        // the rest is sent again when they come near.
+        let at = self.spot(id);
+        let hot = self.game.world.hot_regions();
+        self.peers[i].regions = hot.into_iter().filter(|k| wants(*k, at)).collect();
         let save = self.game.view_as(guest, save::encode);
         let resumed = resume.is_some();
         self.peers[i].send(&Down::Welcome { peer: id, save, token, resumed }, &self.stats);
@@ -904,8 +902,9 @@ impl Server {
             let busy = link.busy();
             let p = &mut self.peers[i];
             let theirs = |c: &(i32, i32)| {
-                p.regions.contains(&(c.0 * CHUNK).div_euclid(R))
-                    || p.regions.contains(&((c.0 + 1) * CHUNK - 1).div_euclid(R))
+                // A chunk can lie across two regions side by side. Bands are whole chunks high.
+                let (x, y) = (c.0 * CHUNK, c.1 * CHUNK);
+                p.regions.contains(&region_of(x, y)) || p.regions.contains(&region_of(x + CHUNK - 1, y))
             };
             let changed: Vec<(i32, i32)> = ground.keys().filter(|c| theirs(c)).copied().collect();
             if busy {
@@ -970,7 +969,7 @@ impl Server {
         }
         if self.game.tick.is_multiple_of(FULL_EVERY) {
             let w = &self.game.world;
-            self.shadow.retain(|(cx, _), _| w.is_hot((cx * CHUNK).div_euclid(R)));
+            self.shadow.retain(|(cx, cy), _| w.is_hot_at(cx * CHUNK, cy * CHUNK));
         }
         let mut out = HashMap::new();
         for cell in cells {
@@ -982,24 +981,25 @@ impl Server {
         out
     }
 
-    /// Ground near a player that they have not been sent yet.
+    /// Where a player is, in tiles.
+    fn spot(&self, id: u32) -> (i32, i32) {
+        let p = self.game.guest_index(id).map_or(&self.game.player, |g| &self.game.ext.guests[g].player);
+        p.body.tile()
+    }
+    /// Ground near a player that they have not been sent yet, or not since they were last here.
     fn send_regions(&mut self, i: usize) {
-        let x = match self.game.guest_index(self.peers[i].id) {
-            Some(g) => self.game.ext.guests[g].player.body.pos.x,
-            None => self.game.player.body.pos.x,
-        };
-        #[allow(clippy::cast_possible_truncation)] // world coordinates are far inside i32
-        let r = (x as i32).div_euclid(R);
-        for q in r - 1..=r + 1 {
-            if self.peers[i].regions.contains(&q) || !self.game.world.is_hot(q) {
+        let at = self.spot(self.peers[i].id);
+        self.peers[i].regions.retain(|k| holds(*k, at));
+        for k in self.game.world.hot_regions() {
+            if self.peers[i].regions.contains(&k) || !wants(k, at) {
                 continue;
             }
-            if let Some(bytes) = self.game.world.region_bytes(q) {
+            if let Some(bytes) = self.game.world.region_bytes(k) {
                 let p = &mut self.peers[i];
-                p.regions.insert(q);
+                p.regions.insert(k);
                 // The region carries its chunks as they are now.
-                p.owed.retain(|c| (c.0 * CHUNK).div_euclid(R) != q);
-                p.send(&Down::Region { r: q, bytes }, &self.stats);
+                p.owed.retain(|c| region_of(c.0 * CHUNK, c.1 * CHUNK) != k);
+                p.send(&Down::Region { k, bytes }, &self.stats);
             }
         }
     }
