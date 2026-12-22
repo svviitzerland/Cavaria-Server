@@ -638,11 +638,9 @@ impl Server {
             self.peers[i].drop = Some("replaced by a new session".into());
             self.drop_leavers();
         }
-        if resume.is_none() {
-            if self.peers.len() >= self.cfg.max_players {
-                refuse(&self.cfg, &name, &stream, Refusal::Full);
-                return;
-            }
+        if resume.is_none() && self.peers.len() >= self.cfg.max_players {
+            refuse(&self.cfg, &name, &stream, Refusal::Full);
+            return;
         }
         let i = if let Some(i) = resume {
             let p = &mut self.peers[i];
