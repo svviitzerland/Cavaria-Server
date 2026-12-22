@@ -299,8 +299,6 @@ pub fn start(cfg: Config) -> io::Result<Handle> {
     let flag = Arc::new(AtomicBool::new(false));
     let stats = Arc::new(Stats::default());
     let (tx, rx) = channel();
-    let shown = Arc::new(Mutex::new(ServerStatus::default()));
-    accept_loop(listener, tx.clone(), flag.clone(), shown.clone(), cfg.clone());
     let mut s = Server {
         cfg,
         path,
@@ -313,11 +311,14 @@ pub fn start(cfg: Config) -> io::Result<Handle> {
         stats: stats.clone(),
         saved: Instant::now(),
         changed: false,
-        status: shown,
+        status: Arc::new(Mutex::new(ServerStatus::default())),
         shadow: HashMap::new(),
         tx: tx.clone(),
         minute: (Instant::now(), 0),
     };
+    // Before the door opens, or the first to ask gets an empty answer.
+    s.update_status();
+    accept_loop(listener, tx.clone(), flag.clone(), s.status.clone(), s.cfg.clone());
     let stop = flag.clone();
     let thread =
         std::thread::Builder::new().name("cavaria-server".into()).spawn(move || s.run(&stop, &rx))?;
@@ -394,7 +395,6 @@ struct Server {
 impl Server {
     fn run(&mut self, stop: &AtomicBool, rx: &Receiver<Ev>) {
         self.game.world.dirty = Some(HashSet::new());
-        self.update_status();
         let mut next = Instant::now();
         while !stop.load(Ordering::SeqCst) {
             if !self.peers.iter().any(Peer::live) {
