@@ -298,7 +298,12 @@ fn server_lists_ask_and_names_are_unique() {
     let mut bo = r.expect("joined in the background");
     bo.remote.leave();
     assert_eq!(remote::connect(&addr, "<script>").err(), Some(JoinError::BadName));
-    assert_eq!(remote::status(&addr).unwrap().players, 1);
+    // The server learns that Bo has left when it next listens, a moment later on a busy machine.
+    let start = Instant::now();
+    while remote::status(&addr).unwrap().players != 1 {
+        assert!(start.elapsed() < Duration::from_secs(5), "Bo has left and still counts");
+        std::thread::sleep(Duration::from_millis(20));
+    }
     assert!(matches!(remote::connect("127.0.0.1:1", "Bo").err(), Some(JoinError::Unreachable(_))));
     // Cancelling a join leaves nobody half-joined behind.
     remote::join(&addr, "Cy").cancel();
