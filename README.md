@@ -29,6 +29,7 @@ curl -fsSL https://raw.githubusercontent.com/svviitzerland/Cavaria-Server/main/i
 | `--seed` | Seed for a new world | random |
 | `--max` | Most players at once | `8` |
 | `--motd` | Line shown in players' server lists | none |
+| `--keepers` | Players who may use every command, like `"Ada, Bram"` | none |
 | `--version` | Install a set release, like `v0.1.0` or `v0.1.1-beta.1` | newest stable |
 | `--no-service` | Only install the program | |
 
@@ -60,8 +61,37 @@ Download `cavaria-server` for your system from
 cavaria-server --port 7777
 ```
 
-A new world is made in `./data`. Run `cavaria-server --help` for every option. While it runs,
-type `list`, `save` or `stop`. Ctrl+C saves and stops.
+A new world is made in `./data`. Run `cavaria-server --help` for every option. Ctrl+C saves and
+stops.
+
+## Commands and keepers
+
+Players talk and type commands in the game. Everybody may use commands like `/who` and `/where`.
+Commands like `/give`, `/time` and `/kick` are for keepers, the players you name.
+
+While the server runs in a window, type commands there and press Enter. Every command works
+without its slash, like `time night` or `give torch 10 Ada`. These help most:
+
+| Command | What it does |
+| --- | --- |
+| `help` | Lists the commands. `help give` tells about one |
+| `who` | Tells who plays and where they are |
+| `say Back in five minutes` | Says something to everybody |
+| `keeper Ada` | Lets Ada use every command. `keeper Ada off` takes it back |
+| `kick Ada` | Sends Ada away |
+| `save` | Saves the world now |
+| `stop` | Saves and stops |
+
+Keepers are kept in `<world>.keepers` beside the save, one name a line. Start the server with
+`--keepers "Ada, Bram"`, or write the names there and restart. The service has no window, so that
+is the way to do it there: `/var/lib/cavaria/world.keepers`.
+
+A keeper is known by name and by a token their game keeps. The first to join under a new keeper's
+name gets the token, so name people shortly before they join. If a keeper comes from another
+machine, type `keeper Ada` again while they play, or take the token out of the file and restart.
+
+The log shows what is said to everybody and the commands of keepers. What is said to one player
+only is not in it.
 
 ## Join
 

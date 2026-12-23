@@ -6,6 +6,7 @@
 //! decoded and rate limited, into one event queue) and a writer thread (frames out). With nobody
 //! connected the main loop blocks on that queue: no ticks, no timers, no wake-ups. See DESIGN.md.
 pub mod bot;
+pub mod keepers;
 
 use cavaria::net::wire::{Ground, Sent, ground_diff};
 use cavaria::net::{
@@ -17,7 +18,9 @@ use cavaria::sim::game::{Cmd, Fx, Game};
 use cavaria::sim::guests::{Seat, Who};
 use cavaria::sim::player::Input;
 use cavaria::sim::save;
+use cavaria::sim::talk::{Ask, SAY_MAX, Voice};
 use cavaria::sim::world::{CHUNK, Chunk, Rk, holds, region_of, wants};
+use keepers::{Keepers, Known};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::{BuildHasher, Hasher};
 use std::io::{self, BufReader, BufWriter, Write};
@@ -68,6 +71,8 @@ pub struct Config {
     /// How long the seat (Kin and pack) of someone whose link dropped is kept for them to come
     /// back to with their session token.
     pub hold: Duration,
+    /// Players who may use every command, beside those in `<data>/<world>.keepers`.
+    pub keepers: Vec<String>,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -82,6 +87,7 @@ impl Default for Config {
             motd: String::new(),
             timeout: net::TIMEOUT,
             hold: Duration::from_mins(1),
+            keepers: vec![],
         }
     }
 }
@@ -144,7 +150,8 @@ impl Handle {
     pub fn stopper(&self) -> Stopper {
         self.stopper.clone()
     }
-    /// A console line, as typed by whoever runs the server: `save`, `list`, `stop`.
+    /// A console line, as typed by whoever runs the server: any command of the game, and `keeper`,
+    /// `say`, `save` and `stop`.
     pub fn console(&self, line: &str) {
         self.console_sender().send(line);
     }
@@ -238,6 +245,8 @@ struct Peer {
     /// When they were last sent anything at all.
     last_sent: Instant,
     seats: Vec<Seat>,
+    /// May use every command.
+    keeper: bool,
     /// Let go of the seat after this tick.
     drop: Option<String>,
 }
@@ -262,6 +271,7 @@ impl Peer {
             fx: vec![],
             last_sent: Instant::now(),
             seats: vec![],
+            keeper: false,
             drop: None,
         }
     }
@@ -293,6 +303,10 @@ pub fn start(cfg: Config) -> io::Result<Handle> {
         say(&cfg, &format!("made a new world, {}, from seed {}", g.world.name, cfg.seed));
         g
     };
+    let keepers = Keepers::open(cfg.data.join(format!("{}.keepers", cfg.world)), &cfg.keepers);
+    if !cfg.keepers.is_empty() {
+        keepers.save()?;
+    }
     let listener = TcpListener::bind(cfg.bind)?;
     let addr = listener.local_addr()?;
     say(&cfg, &format!("listening on {addr}"));
@@ -315,6 +329,7 @@ pub fn start(cfg: Config) -> io::Result<Handle> {
         shadow: HashMap::new(),
         tx: tx.clone(),
         minute: (Instant::now(), 0),
+        keepers,
     };
     // Before the door opens, or the first to ask gets an empty answer.
     s.update_status();
@@ -390,6 +405,7 @@ struct Server {
     tx: Sender<Ev>,
     /// For the once-a-minute report: when it started and the CPU-free tick count.
     minute: (Instant, u64),
+    keepers: Keepers,
 }
 
 impl Server {
@@ -509,22 +525,66 @@ impl Server {
         self.stats.away.store(self.peers.iter().filter(|p| !p.live()).count() as u64, Ordering::Relaxed);
     }
 
+    /// A line typed here. The game reads it and does it, as for a keeper who plays. True when the
+    /// server should stop.
     fn console(&mut self, l: &str) -> bool {
-        match l.trim() {
-            "save" => self.save(),
-            "list" | "who" => {
-                let names: Vec<String> = self
-                    .peers
-                    .iter()
-                    .map(|p| format!("{} (#{}{})", p.name, p.id, if p.live() { "" } else { ", away" }))
-                    .collect();
-                say(&self.cfg, &format!("{} playing: {}", names.len(), names.join(", ")));
+        match self.game.console(l) {
+            Ok(s) if s.is_empty() => {}
+            Ok(s) => {
+                self.changed = true;
+                say(&self.cfg, &s);
             }
-            "stop" | "quit" | "exit" => return true,
-            "" => {}
-            other => say(&self.cfg, &format!("unknown command {other:?}; try save, list or stop")),
+            Err(s) => say(&self.cfg, &s),
         }
-        false
+        self.asked()
+    }
+    /// Does what a line left for the server to do. True when it should stop.
+    fn asked(&mut self) -> bool {
+        let mut stop = false;
+        for a in std::mem::take(&mut self.game.ext.talk.asks) {
+            match a {
+                Ask::Save => self.save(),
+                Ask::Stop => stop = true,
+                Ask::Note(line) => say(&self.cfg, &line),
+                Ask::Keeper { name, on } => self.name_keeper(&name, on),
+                Ask::Kick(peer) => {
+                    let id = peer.or(self.host);
+                    if let Some(p) = self.peers.iter_mut().find(|p| Some(p.id) == id) {
+                        if let Some(l) = p.link.take() {
+                            l.close("You were sent away.", &self.stats);
+                        }
+                        p.drop = Some("sent away".into());
+                    }
+                }
+            }
+        }
+        stop
+    }
+    /// The owner lets somebody use every command, or takes it back.
+    fn name_keeper(&mut self, name: &str, on: bool) {
+        let Some(name) = net::check_name(name) else {
+            return say(&self.cfg, &format!("Nobody can be called {}.", net::printable(name)));
+        };
+        let p = self.peers.iter_mut().find(|p| p.name.to_lowercase() == name.to_lowercase());
+        let token = p.as_ref().map_or(0, |p| p.token);
+        let changed = self.keepers.set(&name, token, on);
+        if let Some(p) = p {
+            p.keeper = on;
+        }
+        self.keep_keepers();
+        self.seats_changed();
+        let what = match (on, changed) {
+            (true, _) if token == 0 => "is a keeper from the next time they join",
+            (true, _) => "is a keeper now",
+            (false, true) => "is no longer a keeper",
+            (false, false) => "was no keeper",
+        };
+        say(&self.cfg, &format!("{name} {what}"));
+    }
+    fn keep_keepers(&self) {
+        if let Err(e) = self.keepers.save() {
+            say(&self.cfg, &format!("could not write down the keepers: {e}"));
+        }
     }
 
     fn save(&mut self) {
@@ -657,7 +717,22 @@ impl Server {
             } else {
                 self.game.add_guest(id);
             }
-            self.peers.push(Peer::new(id, name.clone(), new_token()));
+            let fresh = new_token();
+            let known = self.keepers.greet(&name, token, fresh);
+            let mut p = Peer::new(id, name.clone(), if let Known::Keeper(t) = known { t } else { fresh });
+            p.keeper = matches!(known, Known::Keeper(_));
+            self.peers.push(p);
+            match known {
+                // Written only when it changed: the owner may be editing it.
+                Known::Keeper(t) if t == fresh => self.keep_keepers(),
+                Known::Stranger => say(
+                    &self.cfg,
+                    &format!(
+                        "{name} has the name of a keeper but not their token. Type keeper {name} if it is them"
+                    ),
+                ),
+                _ => {}
+            }
             self.peers.len() - 1
         };
         let Ok(link) = self.connect(stream, reader) else { return };
@@ -777,13 +852,18 @@ impl Server {
         }
     }
 
-    /// Who steers which Kin changed: everyone is told at the next sending step.
+    /// Who plays or steers which Kin changed: the game knows it at once, for talk and commands, and
+    /// everyone is told at the next sending step.
     fn seats_changed(&mut self) {
         for p in &mut self.peers {
             p.seats.clear();
         }
+        let host = self.host;
+        let voice =
+            |p: &Peer| Voice::new(Some(p.id).filter(|id| Some(*id) != host), &p.name, p.keeper, !p.live());
+        self.game.seat_voices(self.peers.iter().map(voice));
     }
-    fn seats(&self) -> Vec<(u32, Seat)> {
+    fn seats(&self) -> Vec<Seat> {
         self.peers
             .iter()
             .filter_map(|p| {
@@ -793,7 +873,8 @@ impl Server {
                     None => return None,
                 };
                 let host = self.host == Some(p.id);
-                Some((p.id, Seat { kin, name: p.name.clone(), color: guest_color(kin), host }))
+                let (name, color, keeper) = (p.name.clone(), guest_color(kin), p.keeper);
+                Some(Seat { kin, name, color, host, keeper })
             })
             .collect()
     }
@@ -821,9 +902,12 @@ impl Server {
                 }
             }
         }
+        // What a command did to somebody else, and what it left for the server to do.
+        owner.append(&mut g.ext.owned);
         if led {
             self.seats_changed();
         }
+        self.asked();
         let g = &mut self.game;
         let slots = g.player.bag.0.len();
         let mut host_input = Input::default();
@@ -868,9 +952,6 @@ impl Server {
         if fx.is_empty() {
             return;
         }
-        // The innermost range wins: a guest's hurt inside the world's step is theirs.
-        let who =
-            |i: usize| owner.iter().filter(|(r, _)| r.contains(&i)).min_by_key(|(r, _)| r.len()).map(|o| o.1);
         let g = &self.game;
         for p in &mut self.peers {
             if !p.live() {
@@ -882,7 +963,7 @@ impl Server {
                 None => continue,
             };
             for (i, f) in fx.iter().enumerate() {
-                p.fx.extend(net::heard_by(f, who(i), me, at));
+                p.fx.extend(net::heard_by(f, net::whose(owner, i), me, at));
             }
         }
     }
@@ -891,7 +972,7 @@ impl Server {
     /// player in one frame. Players who are behind are skipped and catch up later.
     fn send_step(&mut self, full: bool) {
         let ground = self.changed_ground();
-        let all_seats = self.seats();
+        let seats = self.seats();
         for i in 0..self.peers.len() {
             let Some(link) = &self.peers[i].link else { continue };
             if link.queued.load(Ordering::Relaxed) > STALLED {
@@ -910,8 +991,9 @@ impl Server {
                 // What they miss now is sent whole once they catch up. Effects are of the moment;
                 // a player this far behind would only see them late. Arrivals are kept: a player
                 // who just joined is busy taking the world in, and must still see their own landing.
+                // Words are kept too: they are worth as much a moment later.
                 p.owed.extend(changed);
-                p.fx.retain(|f| matches!(f, Fx::Arrive { .. }));
+                p.fx.retain(|f| matches!(f, Fx::Arrive { .. } | Fx::Said { .. } | Fx::Answer { .. }));
                 self.stats.skipped.fetch_add(1, Ordering::Relaxed);
                 continue;
             }
@@ -949,11 +1031,10 @@ impl Server {
             }
             // Seats change on joining and leaving, and also when someone falls and the Lantern
             // passes to another Kin inside the world's step: compare, rather than be told.
-            let now: Vec<Seat> = all_seats.iter().map(|s| s.1.clone()).collect();
-            if p.seats != now && !now.is_empty() {
-                let mine: Vec<Seat> = all_seats.iter().filter(|s| s.0 != p.id).map(|s| s.1.clone()).collect();
-                p.send(&Down::Seats(mine), &self.stats);
-                p.seats = now;
+            // Their own is among them: it says whether they are the host, and a keeper.
+            if p.seats != seats && !seats.is_empty() {
+                p.send(&Down::Seats(seats.clone()), &self.stats);
+                p.seats.clone_from(&seats);
             }
         }
     }
@@ -1075,6 +1156,7 @@ fn read_loop(
         }
         match net::decode::<Up>(&frame) {
             Ok(Up::Input { pads, .. }) if pads.len() > PADS_MAX => break "sent too many controls".into(),
+            Ok(Up::Cmd(Cmd::Say(line))) if line.len() > SAY_MAX * 4 => break "sent too many words".into(),
             Ok(Up::Ping(t)) => {
                 // Answered here, at once, so the round trip measures the network and not the tick.
                 let f = Arc::new(net::frame(&Down::Pong(t)));

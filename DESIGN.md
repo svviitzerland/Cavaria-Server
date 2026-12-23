@@ -51,7 +51,8 @@ against what was last *sent*: no acks needed.
 - **The slow part** (renown, rooms, clans, weather, the Kin in full) every 2 seconds, as patches of
   its pieces (the game, each Kin, the extras), each against the bytes sent before: unchanged head
   and tail kept, the middle XORed when the length held. Usually a few hundred bytes.
-- **Who plays whom** (`Seats`) when it changes, for name tags and the Kin panel. A seat's colour
+- **Who plays whom** (`Seats`) when it changes, one's own seat too, for name tags, the Kin panel,
+  and what one may do (the host's perks, a keeper's commands). A seat's colour
   is `guest_color` of its Kin, the same colour its arrival trail has.
 - **Arrivals** go to everyone, wherever they are: a fresh join drops in (`Style::Guest`, tagged
   with the name played under), a reconnect only hops. The joiner's own client holds its controls
@@ -64,6 +65,14 @@ screen is eased away over a few frames. Everyone else is drawn 100 ms in the pas
 updates, coasting along their last speed for up to 150 ms when one is late. The server uses one
 tick of controls per tick; a queue that stays long is shortened by merging two ticks (presses
 kept). Ping is measured by the reader threads and shown in the corner.
+
+**Talk and commands.** A typed line goes up as it is (`Cmd::Say`) and the game reads it, the same
+code as in a world of one. The server tells the game who plays (`Game::seat_voices`) whenever that
+changes, types console lines with `Game::console`, and does what the game leaves for it to do
+(`Ext::talk.asks`): send somebody away, name a keeper, save, stop, write a line to the log. Words
+and answers are effects owned by the one they are for, so nothing is sent while nobody talks, and
+a player who is behind still gets them. The host is whoever has the world's own Lantern and may
+choose perks. A keeper is whom the owner named, by name and token (`src/keepers.rs`).
 
 **Sessions.** Joining gives a session token, which the client keeps for that server and name.
 Each side speaks at least once a second; 5 seconds of silence and the link is taken as dead. The
@@ -97,7 +106,8 @@ Joining sends the world as a save (about 220 KB).
 prefix is checked before anything is allocated. Players over 400 frames a second or 8 controls a
 frame are dropped. Each command is checked before it runs (`Game::allowed`): indices in range,
 marks at most 96 tiles a side and near the player, Travel only from home to a real
-destination, no ending the world, no orders to a Kin someone else steers. Inputs are clamped and
+destination, no ending the world, no orders to a Kin someone else steers. A typed line is at most
+120 letters, six at once and then one every 1.2 seconds. Inputs are clamped and
 non-finite numbers ignored. Names are cleaned. The handshake reads the protocol the way every
 version writes it, so any client gets a readable refusal ("Server is v0.1.0, you have v0.2.0.").
 Both sides use the game's `net::PROTOCOL` and must match exactly.
@@ -109,6 +119,8 @@ Works, and is tested (`cargo test --release`):
 - a wrong protocol version is refused with a reason; a gigabyte frame claim is hung up on;
 - nonsense commands (teleports, out-of-range slots, world-sized marks, ending the world) do nothing;
 - autosave, save on stop, pause while nobody is connected;
+- players talk, a quiet word reaches one only, a flood stops, a guest's `/give` does nothing, and a
+  keeper is known again after a restart (`tests/talk.rs`);
 - reconnecting takes the old seat back, a silent client is dropped and its name freed, an empty
   server does not tick or wake, and play holds up through an in-process proxy with 120 ms each
   way, 60 ms jitter and a cut link (`tests/sessions.rs`).
@@ -124,8 +136,6 @@ Not yet:
 - **TCP only.** Head-of-line blocking makes a lost packet felt as a short pause; interpolation
   and coasting hide up to about 150 ms of it. A UDP transport with unreliable state would be the
   next step, but deltas would then need acknowledgements.
-- **Tokens live in memory.** Restarting the game forgets them; the old seat is then free to take
-  3 seconds after its link went quiet.
 - **The client keeps every region it has been sent** in memory (about 1 MB each, unfolded).
 - No accounts or passwords: anyone who can reach the port can join. Bind to a LAN address or use
   a firewall.
