@@ -109,13 +109,15 @@ const SIGHT: Vec2 = Vec2::new(70.0, 46.0);
 const NAMES: [&str; 8] = ["Ada", "Bo", "Cy", "Dee", "Eli", "Fay", "Gus", "Hal"];
 
 /// What one screen knows, taken the same way from the server's view of a player and from the player's copy.
+/// Of one of the Kin: name, place, task and what else a screen shows.
+type Folk = (String, Vec2, String, bool, bool, bool, Vec<u8>, i8);
 struct Facts {
     day: u32,
     time: f32,
     season: String,
     air: Vec<f32>,
     light: f32,
-    kin: BTreeMap<u32, (String, Vec2, String, bool, bool, bool, Vec<u8>, i8)>,
+    kin: BTreeMap<u32, Folk>,
     mobs: BTreeMap<u32, (u16, Vec2, f32)>,
     drops: Vec<(u16, u32, Vec2)>,
     casts: Vec<(u32, u16, bool, bool)>,
@@ -148,7 +150,11 @@ fn facts(g: &Game) -> Facts {
     Facts {
         day: g.day,
         time: g.time,
-        season: format!("{} {:?}", g.world.now.title(), g.world.now.odd.map(|o| o.label())),
+        season: format!(
+            "{} {:?}",
+            g.world.now.title(),
+            g.world.now.odd.map(cavaria::sim::season::Odd::label)
+        ),
         air: g.world.now.air.to_vec(),
         light: g.daylight(),
         kin: g
@@ -205,7 +211,11 @@ fn words(g: &Game) -> BTreeMap<String, String> {
     put("panel: raids to come".into(), format!("{:?}", g.forecast().map(|f| (f.0, (f.1 * 10.0) as i32))));
     put(
         "panel: goals".into(),
-        g.current_goals().iter().map(|q| format!("{} {:?}; ", q.id, g.goal_count(&q.test))).collect(),
+        g.current_goals()
+            .iter()
+            .map(|q| format!("{} {:?}", q.id, g.goal_count(&q.test)))
+            .collect::<Vec<_>>()
+            .join("; "),
     );
     put("panel: free bed".into(), format!("{:?}", g.free_bed().is_some()));
     put("panel: beds".into(), format!("{:?}", g.beds()));
@@ -303,7 +313,7 @@ fn look(lab: &mut Lab, i: usize, notes: &mut Notes, slow: bool) {
                     format!("{who}: {} at {:?}", cavaria::sim::db::db().creatures[m.0 as usize].name, m.1),
                 ),
                 Some(o) if o.0 != m.0 => {
-                    notes.add("creature of another kind", format!("{who}: {} {}", m.0, o.0))
+                    notes.add("creature of another kind", format!("{who}: {} {}", m.0, o.0));
                 }
                 Some(o) if o.1.distance(m.1) > if m.1.distance(at) < 19.0 { 0.5 } else { 3.0 } => {
                     notes.add(
@@ -524,7 +534,7 @@ fn play(lab: &mut Lab, i: usize, h: &mut Hand) -> (Input, usize) {
                 (None, _) => inp.main_hit = t.is_multiple_of(90),
                 (Some(l), None) => {
                     inp.main_hit = g.ext.nature.floating && l.wait < 0.0 && t.is_multiple_of(10)
-                        || l.wait > 90.0 && t.is_multiple_of(600)
+                        || l.wait > 90.0 && t.is_multiple_of(600);
                 }
                 (_, Some(f)) => {
                     inp.main = f.ten < 0.75 && f.mood != Mood::Jump;
@@ -599,7 +609,7 @@ fn tolds(n: usize) -> Vec<Told> {
 fn lab(g: Game, what: &str) -> Lab {
     let d = std::env::temp_dir().join(format!("cavaria-lab-{}-{what}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
-    Lab::new(g, d)
+    Lab::new(g, &d)
 }
 fn hands(jobs: &[Job]) -> Vec<Hand> {
     jobs.iter().enumerate().map(|(i, j)| Hand { job: *j, bot: Bot::new(100 + i as u64) }).collect()
@@ -737,17 +747,17 @@ fn eight_far_apart_in_four_seasons() {
             }
             1 => {
                 // Everybody comes home.
-                for i in 0..l.players.len() {
+                for (i, dx) in (0..l.players.len()).zip(0..) {
                     if l.here(i) {
-                        put(&mut l, i, h.0 + 3 + i as i32, None);
+                        put(&mut l, i, h.0 + 3 + dx, None);
                     }
                 }
             }
             2 => {
                 // And away again.
-                for i in 0..l.players.len() {
+                for (i, dx) in (0..l.players.len()).zip(0..) {
                     if l.here(i) {
-                        put(&mut l, i, h.0 - 2_000 + 700 * i as i32, None);
+                        put(&mut l, i, h.0 - 2_000 + 700 * dx, None);
                     }
                 }
             }
@@ -1006,7 +1016,7 @@ fn to_and_fro_over_the_edge_of_the_ground() {
     let mut d = Dice(5);
     for n in 0..80 {
         let far = [350, 450, 590, 650, 790, 830, 1_000, 1_250][d.below(8) as usize];
-        put(&mut l, 1, h.0 + if n % 2 == 0 { far } else { d.below(300) as i32 }, None);
+        put(&mut l, 1, h.0 + if n % 2 == 0 { far } else { d.below(300).cast_signed() }, None);
         run_on(&mut l, &mut hs, 0.3 + d.f() * 3.0, 0, &mut notes, &mut told);
         if n % 4 == 3 {
             l.players[1].lag = 0;
@@ -1029,6 +1039,7 @@ fn to_and_fro_over_the_edge_of_the_ground() {
 #[test]
 #[ignore = "prints what differs, for a person to read"]
 fn commands_no_game_would_send() {
+    use cavaria::sim::mind::Habit;
     println!("== commands no game would send");
     let g = colony(7, 9);
     let mut l = lab(g, "rude");
@@ -1037,7 +1048,6 @@ fn commands_no_game_would_send() {
     let mut hs = hands(&[Job::Stand, Job::Stand]);
     let (mut notes, mut told) = (Notes::default(), tolds(0));
     run_on(&mut l, &mut hs, 3.0, 0, &mut notes, &mut told);
-    use cavaria::sim::mind::Habit;
     let before = (l.seen().ext.mind.no_build, l.seen().ext.mind.no_trek, l.seen().ext.renown.perks.len());
     for on in [true, false] {
         for h in [Habit::Build, Habit::Trek] {

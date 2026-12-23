@@ -25,6 +25,7 @@ pub enum Known {
 
 impl Keepers {
     /// Reads the file, if there is one, and adds the names the server was started with.
+    #[must_use]
     pub fn open(path: PathBuf, names: &[String]) -> Keepers {
         let mut k = Keepers { path, list: vec![] };
         for line in std::fs::read_to_string(&k.path).unwrap_or_default().lines() {
@@ -72,6 +73,9 @@ impl Keepers {
         on || self.remove(name)
     }
     /// Writes the list, for this server only to read: the tokens in it are as good as keys.
+    ///
+    /// # Errors
+    /// When the file cannot be written.
     pub fn save(&self) -> io::Result<()> {
         let line = |k: &(String, u64)| {
             if k.1 == 0 { format!("{}\n", k.0) } else { format!("{} = {:x}\n", k.0, k.1) }

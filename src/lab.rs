@@ -3,8 +3,8 @@
 #![allow(clippy::cast_possible_truncation, clippy::cast_precision_loss, clippy::cast_sign_loss)] // bytes of one line
 use super::{
     Arc, AtomicUsize, BufReader, Config, Down, Ev, Fx, Game, HashMap, HashSet, Input, Instant, Keepers,
-    Mutex, Ordering, PathBuf, Receiver, Rk, Server, ServerStatus, Stats, TcpListener, TcpStream, Up,
-    VecDeque, channel, net, save,
+    Mutex, Ordering, Receiver, Rk, Server, ServerStatus, Stats, TcpListener, TcpStream, Up, VecDeque,
+    channel, net, save,
 };
 use cavaria::net::remote::Remote;
 use cavaria::sim::player::Player as Body;
@@ -66,9 +66,9 @@ pub struct Lab {
 }
 
 impl Lab {
-    pub fn new(game: Game, data: PathBuf) -> Lab {
+    pub fn new(game: Game, data: &std::path::Path) -> Lab {
         let (tx, _rx) = channel();
-        let mut cfg = Config { data: data.clone(), ..Config::default() };
+        let mut cfg = Config { data: data.to_path_buf(), ..Config::default() };
         cfg.log = false;
         cfg.max_players = 16;
         let door = TcpListener::bind("127.0.0.1:0").expect("a port");
