@@ -1,14 +1,14 @@
 # Builds the server for a game release and publishes it under the same version tag, so a server
 # and a game with the same version always speak the same protocol.
 #
-# Run it from the Actions tab with the game's tag, for example v0.1.0-alpha.1.
+# Run it from the Actions tab with the game's tag, for example v0.2.0-alpha.1.
 name: Release
 
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Game release tag to build against, for example v0.1.0-alpha.1"
+        description: "Game release tag to build against, for example v0.2.0-alpha.1"
         required: true
         type: string
 
@@ -34,7 +34,7 @@ jobs:
           TAG: ${{ inputs.tag }}
         run: |
           if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta)\.[0-9]+)?$ ]]; then
-            echo "::error::Tag must look like v0.1.0, v0.1.0-alpha.1 or v0.1.0-beta.2"
+            echo "::error::Tag must look like v0.2.0, v0.2.0-alpha.1 or v0.2.0-beta.2"
             exit 1
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"

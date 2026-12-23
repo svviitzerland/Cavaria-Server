@@ -109,7 +109,7 @@ marks at most 96 tiles a side and near the player, Travel only from home to a re
 destination, no ending the world, no orders to a Kin someone else steers. A typed line is at most
 120 letters, six at once and then one every 1.2 seconds. Inputs are clamped and
 non-finite numbers ignored. Names are cleaned. The handshake reads the protocol the way every
-version writes it, so any client gets a readable refusal ("Server is v0.1.0, you have v0.2.0.").
+version writes it, so any client gets a readable refusal ("Server is v0.2.0, you have v0.3.0.").
 Both sides use the game's `net::PROTOCOL` and must match exactly.
 
 ## What works, and what does not yet

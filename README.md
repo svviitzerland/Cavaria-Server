@@ -30,7 +30,7 @@ curl -fsSL https://raw.githubusercontent.com/svviitzerland/Cavaria-Server/main/i
 | `--max` | Most players at once | `8` |
 | `--motd` | Line shown in players' server lists | none |
 | `--keepers` | Players who may use every command, like `"Ada, Bram"` | none |
-| `--version` | Install a set release, like `v0.1.0` or `v0.1.1-beta.1` | newest stable |
+| `--version` | Install a set release, like `v0.2.0` or `v0.2.1-beta.1` | newest stable |
 | `--no-service` | Only install the program | |
 
 If your server is in the cloud, also open the port (TCP 7777) in its firewall or security group.
