@@ -837,18 +837,29 @@ impl Server {
 
     fn drop_leavers(&mut self) {
         let mut any = false;
-        while let Some(i) = self.peers.iter().position(|p| p.drop.is_some()) {
+        // The host goes last, so the first Lantern never passes to somebody who is leaving too.
+        let host = self.host;
+        let next = |peers: &[Peer]| {
+            let goes = |p: &Peer| p.drop.is_some();
+            let guest = peers.iter().position(|p| goes(p) && Some(p.id) != host);
+            guest.or_else(|| peers.iter().position(goes))
+        };
+        while let Some(i) = next(&self.peers) {
             any = true;
             let p = self.peers.remove(i);
             if let Some(l) = &p.link {
                 let _ = l.stream.shutdown(Shutdown::Both);
             }
             if self.host == Some(p.id) {
-                // The first Lantern passes to someone still here, if anyone is.
+                // The first Lantern passes to someone still here, if anyone is. Someone whose link is
+                // down gets it only when nobody else plays.
                 self.host = None;
-                if let Some(next) = self.game.ext.guests.first().map(|g| g.peer) {
-                    self.game.promote_guest(0);
-                    self.game.drop_guest(0);
+                let live = |id: u32| self.peers.iter().any(|p| p.id == id && p.live());
+                let guests = &self.game.ext.guests;
+                let to = guests.iter().position(|g| live(g.peer)).unwrap_or(0);
+                if let Some(next) = guests.get(to).map(|g| g.peer) {
+                    self.game.promote_guest(to);
+                    self.game.drop_guest(to);
                     self.host = Some(next);
                     // The new host chooses perks now: everyone is told.
                     self.seats_changed();

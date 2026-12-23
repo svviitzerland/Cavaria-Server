@@ -1135,3 +1135,30 @@ fn a_block_where_somebody_stands() {
         l.world().world.set(t.0, t.1, tile::AIR);
     }
 }
+
+/// Everybody leaves in the same moment: the save stays about the host, and nobody is mixed up.
+#[test]
+fn all_leaving_at_once_mixes_nobody_up() {
+    let mut l = lab(colony(7, 7), "leaving");
+    for name in ["Ada", "Bo", "Cy"] {
+        l.join(name, 0, 0, 0.0).expect("a seat");
+    }
+    let me = |l: &Lab| l.seen().ext.me.as_ref().map(|m| m.id);
+    let host = me(&l);
+    let guests: Vec<u32> = l.seen().ext.guests.iter().filter_map(|g| Some(g.me.as_ref()?.id)).collect();
+    assert_eq!(guests.len(), 2);
+    l.all_leave();
+    assert_eq!(me(&l), host, "the first Lantern went to somebody who left");
+    assert!(guests.iter().all(|id| l.seen().kin.iter().any(|k| k.id == *id)), "all are back in the colony");
+}
+
+/// The host leaves while one guest has lost their link: the one who still plays is the next host.
+#[test]
+fn the_next_host_is_somebody_who_is_there() {
+    let mut l = lab(colony(7, 7), "next-host");
+    let [ada, bo, cy] = ["Ada", "Bo", "Cy"].map(|n| l.join(n, 0, 0, 0.0).expect("a seat"));
+    assert!(l.is_host(ada));
+    l.cut(bo);
+    l.leave(ada);
+    assert!(l.is_host(cy));
+}

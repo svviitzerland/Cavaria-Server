@@ -351,10 +351,16 @@ fn guests_go_as_deep_as_anyone() {
     let deep = 6_000;
     let (srv, data) = server_with("deep", |g| {
         let x = 40;
-        g.world.ensure(cavaria::sim::world::region_of(x, deep));
-        for y in deep - 8..=deep + 3 {
-            for xx in x - 16..=x + 16 {
-                g.world.put(xx, y, if y > deep { tile::DIRT } else { tile::AIR });
+        // A small room in solid rock. Creatures appear in open space 24 tiles or more from a player,
+        // and one that hits hard would send them home in the middle of this.
+        for xx in [x - 70, x + 70] {
+            g.world.ensure(cavaria::sim::world::region_of(xx, deep));
+        }
+        for y in deep - 50..=deep + 50 {
+            for xx in x - 70..=x + 70 {
+                let room = (xx - x).abs() <= 10 && (deep - 8..=deep + 3).contains(&y);
+                let open = if y > deep { tile::DIRT } else { tile::AIR };
+                g.world.put(xx, y, if room { open } else { tile::STILLSTONE });
                 g.world.set_liquid(xx, y, 0, false);
             }
         }

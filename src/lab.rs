@@ -194,6 +194,14 @@ impl Lab {
         self.players.push(p);
         Ok(self.players.len() - 1)
     }
+    /// They all say goodbye, and the server reads it in one go.
+    pub fn all_leave(&mut self) {
+        for i in 0..self.players.len() {
+            self.s.event(Ev::Up(self.players[i].conn, Up::Bye));
+            self.players[i].gone = Some("left".into());
+        }
+        self.s.drop_leavers();
+    }
     /// The link breaks without a word.
     pub fn cut(&mut self, i: usize) {
         self.s.event(Ev::Gone(self.players[i].conn, "cut by the test".into()));
