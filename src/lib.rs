@@ -7,6 +7,10 @@
 //! connected the main loop blocks on that queue: no ticks, no timers, no wake-ups. See DESIGN.md.
 pub mod bot;
 pub mod keepers;
+#[cfg(test)]
+mod lab;
+#[cfg(test)]
+mod same;
 
 use cavaria::net::wire::{Ground, Sent, ground_diff};
 use cavaria::net::{
@@ -330,6 +334,8 @@ pub fn start(cfg: Config) -> io::Result<Handle> {
         tx: tx.clone(),
         minute: (Instant::now(), 0),
         keepers,
+        #[cfg(test)]
+        bench: None,
     };
     // Before the door opens, or the first to ask gets an empty answer.
     s.update_status();
@@ -406,6 +412,9 @@ struct Server {
     /// For the once-a-minute report: when it started and the CPU-free tick count.
     minute: (Instant, u64),
     keepers: Keepers,
+    /// Links without threads or a clock, for tests (lab.rs).
+    #[cfg(test)]
+    bench: Option<lab::Bench>,
 }
 
 impl Server {
@@ -789,6 +798,12 @@ impl Server {
     fn connect(&mut self, stream: TcpStream, reader: BufReader<TcpStream>) -> io::Result<Link> {
         let conn = self.next_conn;
         self.next_conn += 1;
+        #[cfg(test)]
+        if let Some(b) = &mut self.bench {
+            let ((out, queue), queued) = (channel(), Arc::new(AtomicUsize::new(0)));
+            b.links.push((conn, queue, queued.clone()));
+            return Ok(Link { conn, out, queued, stream });
+        }
         stream.set_write_timeout(Some(WRITE_STALL))?;
         stream.set_read_timeout(Some(self.cfg.timeout))?;
         let (out, queue) = channel::<Arc<Vec<u8>>>();
@@ -939,6 +954,10 @@ impl Server {
         owner.extend(g.step_with(&host_input, &guest_inputs));
         let fx: Vec<Fx> = g.fx.drain(..).collect();
         self.gather_fx(&fx, &owner);
+        #[cfg(test)]
+        if let Some(b) = &mut self.bench {
+            b.fx = fx;
+        }
         let t = self.game.tick;
         if t.is_multiple_of(SNAP_EVERY) {
             self.send_step(t.is_multiple_of(FULL_EVERY));
