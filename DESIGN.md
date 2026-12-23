@@ -26,7 +26,7 @@ guests unchanged.
 player's own Kin: the same bytes as a save file, so the loader is the one the game already
 trusts.
 
-**Protocol 1.** Frames are a 4-byte length, a flag byte (lz4 or not) and postcard. Only
+**Protocol 2.** Frames are a 4-byte length, a flag byte (lz4 or not) and postcard. Only
 frames over 400 bytes are packed, and only when that makes them smaller. TCP with `TCP_NODELAY`;
 each side writes everything waiting in one go. TCP delivers in order, so every delta is taken
 against what was last *sent*: no acks needed.
@@ -121,6 +121,7 @@ Works, and is tested (`cargo test --release`):
 - autosave, save on stop, pause while nobody is connected;
 - players talk, a quiet word reaches one only, a flood stops, a guest's `/give` does nothing, and a
   keeper is known again after a restart (`tests/talk.rs`);
+- a guest sees who is ill, and what a Kin asks of them can be answered (`tests/life.rs`);
 - reconnecting takes the old seat back, a silent client is dropped and its name freed, an empty
   server does not tick or wake, and play holds up through an in-process proxy with 120 ms each
   way, 60 ms jitter and a cut link (`tests/sessions.rs`).

@@ -1,7 +1,7 @@
 # Contributing
 
-The server depends on the game crate by path, so keep both checkouts side by side:
-`OpenSource/Cavaria` and `OpenSource/Cavaria-Server`.
+The server depends on the game crate by path, so keep both checkouts side by side,
+in folders named `Cavaria` and `Cavaria-Server`.
 
 ```sh
 cargo build --release
@@ -23,6 +23,8 @@ kept short. Lints must pass before committing.
   connection (`net::remote`), shared by both ends so they cannot drift apart.
 - `cavaria::sim::guests` (game repo): extra Lanterns in one `Game`.
 - `src/lib.rs`: sockets, threads, the tick loop, who gets what.
+- `src/keepers.rs`: who may use every command, and the file that keeps their names.
 - `src/bot.rs`: stand-in players over the real protocol.
 - `src/main.rs`: the command line.
-- `tests/two_players.rs`: a real server on 127.0.0.1 with players in the same process.
+- `tests/`: a real server on 127.0.0.1 with players in the same process (`two_players.rs`, `talk.rs`,
+  `life.rs`), and a bad line between them (`sessions.rs`).
