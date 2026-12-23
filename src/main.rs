@@ -19,10 +19,12 @@ Usage: cavaria-server [options]
   --autosave <s>    Seconds between saves (default 120)
   --max <n>         Most players at once (default 8)
   --motd <text>     A line shown in players' server lists
+  --keepers <names> Players who may use every command, a comma between them
   --bots <n>        Start n stand-in players that wander and dig
   --help            This text
 
-While running, type save, list or stop. Ctrl+C saves and stops.";
+While running, type help for the commands: keeper, say, list, save, stop, and every
+command of the game without its slash. Ctrl+C saves and stops.";
 
 fn main() {
     let mut cfg = Config::default();
@@ -51,6 +53,11 @@ fn main() {
             }
             "--max" => cfg.max_players = v.parse().unwrap_or_else(|_| fail("--max needs a number")),
             "--motd" => cfg.motd = v.chars().filter(|c| !c.is_control()).take(80).collect(),
+            "--keepers" => {
+                let name =
+                    |n: &str| cavaria::net::check_name(n).unwrap_or_else(|| fail("--keepers needs names"));
+                cfg.keepers = v.split(',').filter(|n| !n.trim().is_empty()).map(name).collect();
+            }
             "--bots" => bots = v.parse().unwrap_or_else(|_| fail("--bots needs a number")),
             _ => fail(&format!("unknown option {flag}; see --help")),
         }

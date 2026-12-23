@@ -17,6 +17,7 @@ PORT=7777
 WORLD="world"
 MAX=8
 MOTD=""
+KEEPERS=""
 SEED=""
 DATA="/var/lib/cavaria"
 ACTION="install"
@@ -36,6 +37,7 @@ Cavaria server installer
   --seed <n|word>   Seed for a new world
   --max <n>         Most players at once (default 8)
   --motd <text>     Line shown in players' server lists
+  --keepers <names> Players who may use every command, like "Ada, Bram"
   --data <dir>      Where saves live (default /var/lib/cavaria)
   --no-service      Only install the program, no system service
   --update          Install the newest release and restart, keeping settings
@@ -52,6 +54,7 @@ while [ $# -gt 0 ]; do
     --seed) SEED="${2:?}"; shift 2 ;;
     --max) MAX="${2:?}"; shift 2 ;;
     --motd) MOTD="${2:?}"; shift 2 ;;
+    --keepers) KEEPERS="${2:?}"; shift 2 ;;
     --data) DATA="${2:?}"; shift 2 ;;
     --no-service) SERVICE=0; shift ;;
     --update) ACTION="update"; shift ;;
@@ -62,6 +65,7 @@ while [ $# -gt 0 ]; do
 done
 
 MOTD=$(printf '%s' "$MOTD" | tr -d '\042\044\134\140' | cut -c1-80)
+KEEPERS=$(printf '%s' "$KEEPERS" | tr -d '\042\044\134\140' | cut -c1-200)
 [ -z "$SEED" ] || [[ "$SEED" =~ ^[A-Za-z0-9_-]+$ ]] || die "--seed may only use letters, digits, - and _"
 if ! [[ "$PORT" =~ ^[0-9]+$ ]] || [ "$PORT" -lt 1 ] || [ "$PORT" -gt 65535 ]; then
   die "--port needs a number from 1 to 65535"
@@ -144,6 +148,12 @@ id cavaria >/dev/null 2>&1 || useradd --system --home "$DATA" --shell /usr/sbin/
 mkdir -p "$DATA"
 chown cavaria:cavaria "$DATA"
 chmod 0750 "$DATA"
+
+# Keepers stand in a file beside the save, one name a line. The server adds to it.
+if [ -n "$KEEPERS" ]; then
+  printf '%s\n' "$KEEPERS" | tr ',' '\n' | sed 's/^ *//;s/ *$//' | grep . >> "$DATA/$WORLD.keepers"
+  chown cavaria:cavaria "$DATA/$WORLD.keepers"
+fi
 
 # Settings live in one file, so they can be changed later without running this again.
 {
