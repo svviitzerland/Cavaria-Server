@@ -9,7 +9,8 @@ license = "MIT"
 [dependencies]
 # The game crate without its window, renderer and sound: the simulation, saves and protocol.
 cavaria = { path = "../Cavaria", default-features = false }
-ctrlc = "3.4"
+# "termination": systemd and Docker stop a server with SIGTERM, and it saves then too.
+ctrlc = { version = "3.4", features = ["termination"] }
 glam = "0.34"
 
 # Small and quick to start on a small box: one codegen unit with full LTO, no unwinding tables

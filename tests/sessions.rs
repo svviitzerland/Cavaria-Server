@@ -101,6 +101,7 @@ fn a_silent_client_is_dropped_and_its_name_freed() {
         version: net::VERSION.into(),
         name: "Zed".into(),
         token: 0,
+        more: vec![],
     };
     s.write_all(&net::frame(&hello)).unwrap();
     s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
@@ -152,8 +153,13 @@ fn another_person_cannot_take_a_name_in_use_and_versions_are_explained() {
 }
 
 fn raw_hello(addr: SocketAddr, name: &str, token: u64) -> Option<Refusal> {
-    let hello =
-        net::Up::Hello { protocol: net::PROTOCOL, version: net::VERSION.into(), name: name.into(), token };
+    let hello = net::Up::Hello {
+        protocol: net::PROTOCOL,
+        version: net::VERSION.into(),
+        name: name.into(),
+        token,
+        more: vec![],
+    };
     raw(addr, &net::frame(&hello))
 }
 fn raw(addr: SocketAddr, frame: &[u8]) -> Option<Refusal> {

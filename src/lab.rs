@@ -149,7 +149,7 @@ impl Lab {
             .map_err(|e| e.to_string())?;
         let (near, _) = self.door.accept().map_err(|e| e.to_string())?;
         let reader = BufReader::new(near.try_clone().map_err(|e| e.to_string())?);
-        self.s.event(Ev::Hello { name: name.into(), token, stream: near, reader });
+        self.s.event(Ev::Hello { name: name.into(), token, more: vec![], stream: near, reader });
         self.s.drop_leavers();
         let Some((conn, out, queued)) = self.s.bench.as_mut().and_then(|b| b.links.pop()) else {
             return Err("turned away".into());

@@ -146,7 +146,13 @@ fn players_talk_and_a_tell_reaches_one_only() {
 fn stranger(addr: SocketAddr, name: &str, line: &str) -> String {
     let mut s = TcpStream::connect(addr).unwrap();
     s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-    let hello = Up::Hello { protocol: PROTOCOL, version: net::VERSION.into(), name: name.into(), token: 0 };
+    let hello = Up::Hello {
+        protocol: PROTOCOL,
+        version: net::VERSION.into(),
+        name: name.into(),
+        token: 0,
+        more: vec![],
+    };
     s.write_all(&net::frame(&hello)).unwrap();
     let mut from = BufReader::new(s.try_clone().unwrap());
     let mut next = || net::decode::<Down>(&net::read_frame(&mut from, net::MAX_DOWN, true).unwrap()).unwrap();

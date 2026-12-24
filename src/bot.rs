@@ -2,7 +2,7 @@
 //! jump over steps and dig what is in front of them.
 use cavaria::net::remote;
 use cavaria::sim::body::DT;
-use cavaria::sim::game::Game;
+use cavaria::sim::game::{Cmd, Game};
 use cavaria::sim::player::Input;
 use glam::vec2;
 use std::sync::Arc;
@@ -34,6 +34,56 @@ pub fn spawn(addr: String, name: String, seed: u32, stop: Arc<AtomicBool>) -> Jo
         }
         link.leave();
     })
+}
+
+/// Lets `n` stand-ins play on somebody else's server for a while and says how it went: 0 when all
+/// of them got in, were moved by the server and stayed to the end. This is how a release is tried
+/// against the servers and players of others (scripts/versions.sh).
+#[must_use]
+pub fn visit(addr: &str, n: usize, time: Duration) -> i32 {
+    let guests: Vec<_> = (0..n)
+        .map(|k| {
+            let (addr, name) = (addr.to_string(), format!("Bot {}", k + 1));
+            std::thread::spawn(move || stay(&addr, &name, 7 + u32::try_from(k).unwrap_or(0) * 977, time))
+        })
+        .collect();
+    let mut bad = 0;
+    for g in guests {
+        match g.join() {
+            Ok(Ok(line)) => println!("{line}"),
+            Ok(Err(e)) => {
+                eprintln!("{e}");
+                bad = 1;
+            }
+            Err(_) => bad = 1,
+        }
+    }
+    bad
+}
+fn stay(addr: &str, name: &str, seed: u32, time: Duration) -> Result<String, String> {
+    let s = remote::connect(addr, name).map_err(|e| format!("{name}: {e}"))?;
+    let (mut link, mut game) = (s.remote, s.game);
+    let mut brain = Brain { rng: seed, dir: 1.0, until: 0, dig: 0, last_x: 0.0 };
+    let (start, mut next, mut news) = (Instant::now(), Instant::now(), 0);
+    link.command(Cmd::Say("Hello from another version".into()));
+    while start.elapsed() < time {
+        news += link.poll(&mut game);
+        game.fx.clear();
+        if let Some(why) = &link.closed {
+            return Err(format!("{name}: {why}"));
+        }
+        let input = brain.think(&game);
+        link.input(&mut game, &input, 1);
+        next += Duration::from_secs_f32(DT);
+        if let Some(d) = next.checked_duration_since(Instant::now()) {
+            std::thread::sleep(d);
+        }
+    }
+    link.leave();
+    if link.confirmed().is_none() || news < 10 {
+        return Err(format!("{name}: got in, and then heard only {news} updates"));
+    }
+    Ok(format!("{name}: {news} updates, {} Kin, day {}", game.kin.len(), game.day))
 }
 
 struct Brain {

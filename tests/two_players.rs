@@ -4,7 +4,7 @@
 // Tile arithmetic reads best as x, y, t, r, c.
 #![allow(clippy::many_single_char_names)]
 use cavaria::net::remote::{self, JoinError, Remote};
-use cavaria::net::{self, Down, PROTOCOL, Refusal, Up};
+use cavaria::net::{self, Down, OLDEST, PROTOCOL, Refusal, Up};
 use cavaria::sim::body::DT;
 use cavaria::sim::db::{tile, tile_def};
 use cavaria::sim::game::{Cmd, Fx, Game};
@@ -249,9 +249,10 @@ fn bandwidth_per_player_is_modest() {
 #[test]
 fn wrong_protocol_and_huge_frames_are_turned_away() {
     let (srv, data) = server("guard");
-    // A client from another version is told why.
+    // A client from a version too old to understand is told why.
     let mut s = TcpStream::connect(srv.addr).unwrap();
-    let hello = Up::Hello { protocol: PROTOCOL + 1, version: "9.9".into(), name: "Old".into(), token: 0 };
+    let hello =
+        Up::Hello { protocol: OLDEST - 1, version: "0.1".into(), name: "Old".into(), token: 0, more: vec![] };
     s.write_all(&net::frame(&hello)).unwrap();
     s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     let f = net::read_frame(&mut BufReader::new(&s), net::MAX_DOWN, true).unwrap();
@@ -317,7 +318,13 @@ fn server_lists_ask_and_names_are_unique() {
 /// Greets the server by hand as `name` with `token`; the refusal, if it refused.
 fn hello(addr: SocketAddr, name: &str, token: u64) -> Option<Refusal> {
     let mut s = TcpStream::connect(addr).unwrap();
-    let hello = Up::Hello { protocol: PROTOCOL, version: net::VERSION.into(), name: name.into(), token };
+    let hello = Up::Hello {
+        protocol: PROTOCOL,
+        version: net::VERSION.into(),
+        name: name.into(),
+        token,
+        more: vec![],
+    };
     s.write_all(&net::frame(&hello)).unwrap();
     s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     let f = net::read_frame(&mut BufReader::new(&s), net::MAX_DOWN, true).unwrap();

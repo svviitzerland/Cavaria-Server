@@ -14,7 +14,8 @@ mod same;
 
 use cavaria::net::wire::{Ground, Sent, ground_diff};
 use cavaria::net::{
-    self, Down, FULL_EVERY, MAX_UP, PADS_MAX, PROTOCOL, Refusal, SNAP_EVERY, ServerStatus, Up,
+    self, Down, FULL_EVERY, MAX_UP, More, OLDEST, PADS_MAX, PROTOCOL, PUZZLES, Refusal, SNAP_EVERY,
+    ServerStatus, Up,
 };
 use cavaria::sim::arrive::{Style, guest_color};
 use cavaria::sim::body::DT;
@@ -177,7 +178,7 @@ impl Handle {
 }
 
 pub enum Ev {
-    Hello { name: String, token: u64, stream: TcpStream, reader: BufReader<TcpStream> },
+    Hello { name: String, token: u64, more: More, stream: TcpStream, reader: BufReader<TcpStream> },
     Up(u32, Up),
     Gone(u32, String),
     Console(String),
@@ -621,7 +622,7 @@ impl Server {
 
     fn event(&mut self, ev: Ev) -> bool {
         match ev {
-            Ev::Hello { name, token, stream, reader } => self.join(name, token, stream, reader),
+            Ev::Hello { name, token, more, stream, reader } => self.join(name, token, &more, stream, reader),
             Ev::Up(conn, m) => {
                 let Some(p) = self.peers.iter_mut().find(|p| p.link.as_ref().is_some_and(|l| l.conn == conn))
                 else {
@@ -690,7 +691,14 @@ impl Server {
     }
 
     #[allow(clippy::needless_pass_by_value)] // the stream and reader move into threads, or are dropped to hang up
-    fn join(&mut self, name: String, token: u64, stream: TcpStream, reader: BufReader<TcpStream>) {
+    fn join(
+        &mut self,
+        name: String,
+        token: u64,
+        more: &More,
+        stream: TcpStream,
+        reader: BufReader<TcpStream>,
+    ) {
         let lower = name.to_lowercase();
         let mine = self.peers.iter().position(|p| p.name.to_lowercase() == lower);
         // Someone of this name already has a seat: theirs again if they bring its token, or if
@@ -767,7 +775,7 @@ impl Server {
         let resumed = resume.is_some();
         // Counted before they hear that they are in.
         self.update_status();
-        self.peers[i].send(&Down::Welcome { peer: id, save, token, resumed }, &self.stats);
+        self.peers[i].send(&welcome(id, save, token, resumed, more), &self.stats);
         if !resumed {
             let who = match guest {
                 Some(g) => self.game.ext.guests[g].player.name.clone(),
@@ -1115,6 +1123,12 @@ impl Server {
     }
 }
 
+/// The word that somebody is in, with our tables when theirs are others.
+fn welcome(peer: u32, save: Vec<u8>, token: u64, resumed: bool, theirs: &More) -> Down {
+    let version = net::VERSION.into();
+    Down::Welcome { peer, save, token, resumed, protocol: PROTOCOL, version, more: net::tables_for(theirs) }
+}
+
 fn refuse(cfg: &Config, name: &str, stream: &TcpStream, r: Refusal) {
     say(cfg, &format!("{name} turned away: {r}"));
     let mut w = BufWriter::new(stream);
@@ -1137,24 +1151,28 @@ fn greet(stream: TcpStream, tx: &Sender<Ev>, status: &Mutex<ServerStatus>) -> io
         answer(&Down::Refused(r.clone()));
         Err(io::Error::new(io::ErrorKind::InvalidData, r.to_string()))
     };
-    // The protocol first, read the way every version writes it, so any player is told why.
+    // The protocol first, read the way every version writes it, so any player is told why. A later
+    // game than this server may still speak ours: it hears our version and decides (net/remote.rs).
     if let Some(theirs) = net::hello_protocol(&first)
-        && theirs != PROTOCOL
+        && theirs < OLDEST
     {
         let _ = refuse(Refusal::Version { server: net::VERSION.into(), protocol: PROTOCOL });
-        return Err(io::Error::other(format!("protocol {theirs}, not {PROTOCOL}")));
+        return Err(io::Error::other(format!("protocol {theirs}, older than {OLDEST}")));
     }
-    let (name, token) = match net::decode::<Up>(&first) {
-        Ok(Up::Hello { name, token, .. }) => (name, token),
+    let (name, token, more) = match net::decode::<Up>(&first) {
+        Ok(Up::Hello { name, token, more, .. }) => (name, token, more),
         Ok(Up::Status { .. }) => {
             let s = status.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
-            answer(&Down::Status(s));
-            return Ok(());
+            return (&stream).write_all(&net::status_frame(&s));
+        }
+        // A greeting of a later version that has changed its shape: they hear which version we are.
+        Err(_) if net::hello_protocol(&first).is_some_and(|p| p != PROTOCOL) => {
+            return refuse(Refusal::Version { server: net::VERSION.into(), protocol: PROTOCOL });
         }
         _ => return refuse(Refusal::Other("say hello first".into())),
     };
     let Some(name) = net::check_name(&name) else { return refuse(Refusal::BadName) };
-    tx.send(Ev::Hello { name, token, stream, reader }).map_err(|_| io::Error::other("server stopping"))
+    tx.send(Ev::Hello { name, token, more, stream, reader }).map_err(|_| io::Error::other("server stopping"))
 }
 
 fn read_loop(
@@ -1167,6 +1185,7 @@ fn read_loop(
 ) {
     let mut window = Instant::now();
     let mut count = 0;
+    let mut puzzles = 0;
     let why = loop {
         let frame = match net::read_frame(&mut reader, MAX_UP, false) {
             Ok(f) => f,
@@ -1184,7 +1203,10 @@ fn read_loop(
         } else if count > UP_RATE {
             break "sending too fast".into();
         }
-        match net::decode::<Up>(&frame) {
+        let got = net::decode::<Up>(&frame);
+        // A later game may ask for something this server has never heard of: that is passed over.
+        puzzles = if got.is_ok() { 0 } else { puzzles + 1 };
+        match got {
             Ok(Up::Input { pads, .. }) if pads.len() > PADS_MAX => break "sent too many controls".into(),
             Ok(Up::Cmd(Cmd::Say(line))) if line.len() > SAY_MAX * 4 => break "sent too many words".into(),
             Ok(Up::Ping(t)) => {
@@ -1203,7 +1225,8 @@ fn read_loop(
                     return;
                 }
             }
-            Err(e) => break format!("sent nonsense: {e}"),
+            Err(e) if puzzles > PUZZLES => break format!("sent nonsense: {e}"),
+            Err(_) => {}
         }
     };
     let _ = tx.send(Ev::Gone(conn, why));

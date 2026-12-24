@@ -26,7 +26,7 @@ guests unchanged.
 player's own Kin: the same bytes as a save file, so the loader is the one the game already
 trusts.
 
-**Protocol 3.** Frames are a 4-byte length, a flag byte (lz4 or not) and postcard. Only
+**Protocol 4.** Frames are a 4-byte length, a flag byte (lz4 or not) and postcard. Only
 frames over 400 bytes are packed, and only when that makes them smaller. TCP with `TCP_NODELAY`;
 each side writes everything waiting in one go. TCP delivers in order, so every delta is taken
 against what was last *sent*: no acks needed.
@@ -109,14 +109,20 @@ marks at most 96 tiles a side and near the player, Travel only from home to a re
 destination, no ending the world, no orders to a Kin someone else steers. A typed line is at most
 120 letters, six at once and then one every 1.2 seconds. Inputs are clamped and
 non-finite numbers ignored. Names are cleaned. The handshake reads the protocol the way every
-version writes it, so any client gets a readable refusal ("Server is v0.2.0, you have v0.3.0.").
-Both sides use the game's `net::PROTOCOL` and must match exactly.
+version writes it, so any client that is too old gets a readable refusal.
+
+**Other versions.** A player of another version is welcome as long as each side still speaks the
+other's protocol (`net::PROTOCOL` and `net::OLDEST`). A player whose tables of tiles, items,
+recipes and creatures differ gets the server's with the `Welcome`. A message the server cannot
+read is passed over, and only fifty in a row end the connection. The rules for changing messages
+are in the game's `docs/NETWORK.md`.
 
 ## What works, and what does not yet
 Works, and is tested (`cargo test --release`):
 - two players join over TCP, both see the same dug tile, and each sees the other where they stand;
 - leaving returns the Kin to the colony, and the save reflects it;
-- a wrong protocol version is refused with a reason; a gigabyte frame claim is hung up on;
+- a protocol too old is refused with a reason, and a game of today plays on a server of tomorrow
+  (`tests/versions.rs`); a gigabyte frame claim is hung up on;
 - nonsense commands (teleports, out-of-range slots, world-sized marks, ending the world) do nothing;
 - autosave, save on stop, pause while nobody is connected;
 - players talk, a quiet word reaches one only, a flood stops, a guest's `/give` does nothing, and a
