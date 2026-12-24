@@ -1,0 +1,21 @@
+# docker compose up -d
+# docker compose pull && docker compose up -d     moves to the newest release, the world stays
+services:
+  cavaria:
+    image: nginrhq/cavaria-server:latest
+    restart: unless-stopped
+    ports:
+      - "7777:7777"
+    volumes:
+      - world:/data
+    environment:
+      CAVARIA_WORLD: world
+      CAVARIA_MAX: 8
+      CAVARIA_MOTD: ""
+      # Players who may use every command, like "Ada, Bram".
+      CAVARIA_KEEPERS: ""
+    # Time to save before it is stopped.
+    stop_grace_period: 30s
+
+volumes:
+  world:

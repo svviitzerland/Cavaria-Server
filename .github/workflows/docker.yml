@@ -1,0 +1,89 @@
+# Puts a release on Docker Hub, for x86_64 and arm64. The Release workflow runs it, and it can be
+# run by hand for a release that is out already.
+#
+# It needs two secrets of this repository: DOCKERHUB_USERNAME and DOCKERHUB_TOKEN (an access token
+# with "Read & Write"). Without them it says so and does nothing.
+name: Docker
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Server release, for example v0.2.2"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ inputs.tag }}
+      WHO: ${{ secrets.DOCKERHUB_USERNAME }}
+      TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    steps:
+      - id: names
+        name: What to call it
+        run: |
+          set -eu
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta)\.[0-9]+)?$ ]] || { echo "::error::Not a release: $TAG"; exit 1; }
+          if [ -z "$WHO" ] || [ -z "$TOKEN" ]; then
+            echo "::warning::No Docker image: set the secrets DOCKERHUB_USERNAME and DOCKERHUB_TOKEN."
+            exit 0
+          fi
+          v=${TAG#v}
+          at="$WHO/cavaria-server"
+          if [[ "$v" == *-* ]]; then
+            tags="$at:$v,$at:next"
+          else
+            tags="$at:$v"
+            # An older release put up again must not become the newest.
+            if [ "$(gh release view -R "$REPO" --json tagName -q .tagName)" = "$TAG" ]; then
+              tags="$tags,$at:${v%.*},$at:latest"
+            fi
+          fi
+          echo "tags=$tags" >> "$GITHUB_OUTPUT"
+      - if: steps.names.outputs.tags
+        uses: actions/checkout@v4
+        with:
+          ref: main
+      - if: steps.names.outputs.tags
+        uses: docker/setup-buildx-action@v3
+      - if: steps.names.outputs.tags
+        name: Try it first
+        run: |
+          set -eu
+          docker buildx build --load -t try --build-arg VERSION="$TAG" .
+          docker run -d --name try -p 7777:7777 try
+          for _ in $(seq 20); do docker exec try /usr/local/bin/cavaria-server --status && break; sleep 1; done
+          docker exec try /usr/local/bin/cavaria-server --visit 127.0.0.1:7777 --bots 2 --for 10
+          docker stop try
+          docker logs try | tee log
+          grep -q "stopped" log
+      - if: steps.names.outputs.tags
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - if: steps.names.outputs.tags
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: VERSION=${{ inputs.tag }}
+          tags: ${{ steps.names.outputs.tags }}
+          labels: |
+            org.opencontainers.image.title=Cavaria Server
+            org.opencontainers.image.version=${{ inputs.tag }}
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.licenses=MIT
