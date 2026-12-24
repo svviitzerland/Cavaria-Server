@@ -32,7 +32,7 @@ usage() {
   cat <<'EOF'
 Cavaria server installer
 
-  --version <tag>   Install this release, like v0.2.0 (default: the newest stable)
+  --version <tag>   Install this release, like v0.2.2 (default: the newest stable)
   --port <n>        Port players connect to (default 7777)
   --world <name>    World name (default world)
   --seed <n|word>   Seed for a new world
