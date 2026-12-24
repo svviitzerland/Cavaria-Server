@@ -26,7 +26,7 @@ guests unchanged.
 player's own Kin: the same bytes as a save file, so the loader is the one the game already
 trusts.
 
-**Protocol 2.** Frames are a 4-byte length, a flag byte (lz4 or not) and postcard. Only
+**Protocol 3.** Frames are a 4-byte length, a flag byte (lz4 or not) and postcard. Only
 frames over 400 bytes are packed, and only when that makes them smaller. TCP with `TCP_NODELAY`;
 each side writes everything waiting in one go. TCP delivers in order, so every delta is taken
 against what was last *sent*: no acks needed.

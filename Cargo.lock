@@ -43,7 +43,7 @@ checksum = "34fb07aac3b9f547c7af8dc897dfe73c10847b6c71130c364bdd7891d979c816"
 
 [[package]]
 name = "cavaria"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "fastnoise-lite",
  "glam",
@@ -56,7 +56,7 @@ dependencies = [
 
 [[package]]
 name = "cavaria-server"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "cavaria",
  "ctrlc",
