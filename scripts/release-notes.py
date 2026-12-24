@@ -86,7 +86,7 @@ def main():
         pass
     out += changes
     if not out:
-        out = ["Small changes only.", ""]
+        out = [f"The server for Cavaria {tag}. Nothing else changed in it.", ""]
     if since:
         repo = git("config", "--get", "remote.origin.url").strip()
         m = re.search(r"github\.com[:/](.+?)(?:\.git)?$", repo)

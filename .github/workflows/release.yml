@@ -1,15 +1,20 @@
-# Builds the server for a game release and publishes it under the same version tag, so a server
-# and a game with the same version always speak the same protocol.
+# Builds the server for a game release and publishes it under the same version tag.
 #
-# Run it from the Actions tab with the game's tag, for example v0.2.0-alpha.1.
+# Nobody has to start it. A few times an hour it looks whether the game has a release the server
+# does not have yet, builds the server on `main` against it, tries it (its own tests, and playing
+# with earlier releases both ways), and publishes it here and on Docker Hub. The game's Release
+# workflow can start it at once when it has a token for this repository (docs/NETWORK.md there).
+# By hand: run it from the Actions tab with the game's tag.
 name: Release
 
 on:
+  schedule:
+    - cron: "7,27,47 * * * *"
   workflow_dispatch:
     inputs:
       tag:
-        description: "Game release tag to build against, for example v0.2.0-alpha.1"
-        required: true
+        description: "Game release tag to build against, for example v0.2.2. Empty: the newest one without a server"
+        required: false
         type: string
 
 permissions:
@@ -31,22 +36,61 @@ jobs:
     steps:
       - id: v
         env:
+          GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
+          HERE: ${{ github.repository }}
+          GAME: svviitzerland/Cavaria
         run: |
+          set -eu
+          if [ -z "$TAG" ]; then
+            # Releases of the last three hours only: one that cannot be built is not tried for ever.
+            # After that, run this by hand with its tag.
+            gh release list -R "$HERE" -L 100 --json tagName -q '.[].tagName' > have
+            gh release list -R "$GAME" -L 20 --json tagName,publishedAt,isDraft \
+              -q '.[] | select((.isDraft | not) and (now - (.publishedAt | fromdate) < 10800)) | .tagName' > game
+            TAG=$(grep -vxFf have game | sort -V | tail -n1 || true)
+            if [ -z "$TAG" ]; then
+              echo "Every game release has its server." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          fi
           if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta)\.[0-9]+)?$ ]]; then
             echo "::error::Tag must look like v0.2.0, v0.2.0-alpha.1 or v0.2.0-beta.2"
             exit 1
           fi
+          gh release view "$TAG" -R "$GAME" > /dev/null
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           if [[ "$TAG" == *-* ]]; then echo "prerelease=true" >> "$GITHUB_OUTPUT"; else echo "prerelease=false" >> "$GITHUB_OUTPUT"; fi
-      - name: The game release exists
+
+  try:
+    needs: check
+    if: needs.check.outputs.tag
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          path: Cavaria-Server
+      - uses: actions/checkout@v4
+        with:
+          repository: svviitzerland/Cavaria
+          ref: ${{ needs.check.outputs.tag }}
+          path: Cavaria
+      - uses: dtolnay/rust-toolchain@1.97.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: Cavaria-Server
+      - working-directory: Cavaria-Server
         env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag }}
-        run: gh release view "$TAG" -R svviitzerland/Cavaria > /dev/null
+          CAVARIA_VERSION: ${{ needs.check.outputs.tag }}
+        run: |
+          cargo test --release
+          cargo build --release
+          scripts/versions.sh target/release/cavaria-server
 
   build:
     needs: check
+    if: needs.check.outputs.tag
     strategy:
       fail-fast: true
       matrix:
@@ -61,6 +105,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: main
           path: Cavaria-Server
       - uses: actions/checkout@v4
         with:
@@ -98,14 +143,17 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [check, build]
+    needs: [check, try, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: main
           fetch-depth: 0 # every tag and commit, for the notes
+      - id: at
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Release notes
         run: python3 scripts/release-notes.py "${{ needs.check.outputs.tag }}" | tee notes.md
       - uses: actions/download-artifact@v4
@@ -118,8 +166,15 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.check.outputs.tag }}
-          target_commitish: ${{ github.sha }}
+          target_commitish: ${{ steps.at.outputs.sha }}
           name: Cavaria Server ${{ needs.check.outputs.tag }}
           prerelease: ${{ needs.check.outputs.prerelease == 'true' }}
           body_path: notes.md
           files: dist/*
+
+  docker:
+    needs: [check, publish]
+    uses: ./.github/workflows/docker.yml
+    with:
+      tag: ${{ needs.check.outputs.tag }}
+    secrets: inherit

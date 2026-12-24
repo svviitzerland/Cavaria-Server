@@ -42,3 +42,6 @@ jobs:
           cargo fmt --all --check
           cargo clippy --all-targets --release -- -D warnings
           cargo test --release
+          # Players of earlier releases can join this one, and the other way round.
+          cargo build --release
+          scripts/versions.sh target/release/cavaria-server
