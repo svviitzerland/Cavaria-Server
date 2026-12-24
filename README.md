@@ -31,6 +31,7 @@ curl -fsSL https://raw.githubusercontent.com/svviitzerland/Cavaria-Server/main/i
 | `--motd` | Line shown in players' server lists | none |
 | `--keepers` | Players who may use every command, like `"Ada, Bram"` | none |
 | `--version` | Install a set release, like `v0.2.0` or `v0.2.1-beta.1` | newest stable |
+| `--no-auto-update` | Do not update by itself | updates |
 | `--no-service` | Only install the program | |
 
 If your server is in the cloud, also open the port (TCP 7777) in its firewall or security group.
@@ -49,8 +50,37 @@ If your server is in the cloud, also open the port (TCP 7777) in its firewall or
 Saves live in `/var/lib/cavaria` and are kept when you update or remove the server. To host a
 world you made alone, copy its save (for example `world0.cav`) there as `<world>.cav` and restart.
 
-Players need the same version of the game as the server. The game shows its version in the
-bottom right of the title screen.
+## Versions
+
+The server looks for a new release once an hour and moves on by itself while nobody plays. It puts
+a copy of the world in `/var/lib/cavaria/backups` first, and goes back if the new version does not
+start. Turn this off with `--no-auto-update`. A server from before v0.2.2 gets it with
+`--update --auto-update`.
+
+Players need not have the same version as the server. The list of servers in the game shows who can
+join. If one side is too old, it says which one has to update. v0.2.1 and older are too old.
+
+## Docker
+
+```sh
+docker run -d --name cavaria -p 7777:7777 -v cavaria:/data \
+  --restart unless-stopped nginrhq/cavaria-server
+```
+
+For x86_64 and ARM. The world is in the volume `cavaria`. Every option above is an environment
+variable too, like `-e CAVARIA_WORLD=friends -e CAVARIA_MAX=6`. There is a
+[docker-compose.yml](docker-compose.yml) to start from:
+
+| Task | Command |
+| --- | --- |
+| Start | `docker compose up -d` |
+| Update | `docker compose pull && docker compose up -d` |
+| See the log | `docker compose logs -f` |
+| Is it well? | `docker compose exec cavaria /usr/local/bin/cavaria-server --status` |
+
+Tags: `latest`, a version like `0.2.2`, and `0.2` for the newest of its line.
+
+If you use a folder of your own instead of a volume, it has to belong to user 65532.
 
 ## Windows or by hand
 
